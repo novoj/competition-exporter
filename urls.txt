@@ -1,0 +1,10 @@
+# Competition PDF URLs
+# Add one URL per line
+# Lines starting with # are ignored
+
+# Example:
+# https://polistime.cz/wp-content/uploads/2025/11/2025-11-08_Vysledky-klubu.pdf
+
+https://polistime.cz/wp-content/uploads/2025/10/2025-10-04_CB_Vysledky-klubu.pdf
+https://polistime.cz/wp-content/uploads/2025/10/2025_19_18_Li_Vysledky-klubu.pdf
+https://polistime.cz/wp-content/uploads/2025/11/2025-11-08_Vysledky-klubu.pdf

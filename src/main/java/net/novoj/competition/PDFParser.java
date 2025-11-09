@@ -23,8 +23,11 @@ public class PDFParser {
     // Pattern to match club section headers like "Výsledky - PARDU (KP Pardubice)"
     private static final Pattern CLUB_HEADER_PATTERN = Pattern.compile("Výsledky\\s*-\\s*([^(]+)\\s*\\(");
 
-    // Pattern to match competition title like "Velká cena Tábora 2025 - 8. listopadu 2025 Tábor"
-    private static final Pattern COMPETITION_TITLE_PATTERN = Pattern.compile("([^-]+)-\\s*(\\d+)\\.\\s*(\\S+)\\s+(\\d{4})\\s+(.+)");
+    // Pattern to match competition title with location: "Title - DD. month YYYY Location"
+    private static final Pattern COMPETITION_TITLE_WITH_LOCATION = Pattern.compile("([^-]+)-\\s*(\\d+)\\.\\s*(\\S+)\\s+(\\d{4})\\s+(.+)");
+
+    // Pattern to match competition title without location: "Title - DD. month YYYY"
+    private static final Pattern COMPETITION_TITLE_WITHOUT_LOCATION = Pattern.compile("([^-]+)-\\s*(\\d+)\\.\\s*(\\S+)\\s+(\\d{4})\\s*$");
 
     // Pattern to match competitor names with birth year like "VESELÝ Jan (2011)"
     private static final Pattern COMPETITOR_NAME_PATTERN = Pattern.compile("^([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]+(?:\\s+[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽa-záčďéěíňóřšťúůýž]+)+)\\s*\\((\\d{4})\\)");
@@ -85,20 +88,72 @@ public class PDFParser {
 
     /**
      * Extracts the competition title from the PDF text.
+     * Formats:
+     * - "Title - DD. month YYYY Location" -> "Title\nLocation\nDD.MM.YYYY"
+     * - "Title - DD. month YYYY" -> "Title\nDD.MM.YYYY"
+     *
+     * Strategy: Find the title line that appears before "Výsledky - CLUBNAME" section.
      */
     private String extractCompetitionTitle(String text) {
-        Matcher matcher = COMPETITION_TITLE_PATTERN.matcher(text);
-        if (matcher.find()) {
-            String day = matcher.group(2);
-            String month = matcher.group(3);
-            String year = matcher.group(4);
-            String location = matcher.group(5).trim();
+        String[] lines = text.split("\\r?\\n");
 
-            // Convert month name to number
-            int monthNumber = convertMonthToNumber(month);
-
-            return String.format("%s.%d.%s %s", day, monthNumber, year, location);
+        // Find the "Výsledky - CLUBNAME" line first
+        int resultsLineIndex = -1;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].contains("Výsledky -") && lines[i].contains(clubName)) {
+                resultsLineIndex = i;
+                break;
+            }
         }
+
+        if (resultsLineIndex == -1) {
+            return "Unknown Competition";
+        }
+
+        // Search backwards from "Výsledky" line to find the competition title
+        // The title should be within ~10 lines before the results section
+        for (int i = resultsLineIndex - 1; i >= Math.max(0, resultsLineIndex - 10); i--) {
+            String line = lines[i].trim();
+
+            // Skip empty lines, page numbers, timestamps, and "Swim Meet Manager" lines
+            if (line.isEmpty() ||
+                line.matches("^\\d+$") || // Just a number (page number)
+                line.matches(".*\\d{2}:\\d{2}:\\d{2}.*") || // Contains timestamp
+                line.contains("Swim Meet Manager") ||
+                line.contains("https://") ||
+                line.startsWith("Závodník")) {
+                continue;
+            }
+
+            // Try pattern with location first
+            Matcher matcher = COMPETITION_TITLE_WITH_LOCATION.matcher(line);
+            if (matcher.find()) {
+                String title = matcher.group(1).trim();
+                String day = matcher.group(2);
+                String month = matcher.group(3);
+                String year = matcher.group(4);
+                String location = matcher.group(5).trim();
+
+                // Validate that the location is reasonable (not a page footer artifact)
+                if (location.length() > 2 && !location.matches(".*\\d{2}:\\d{2}.*")) {
+                    int monthNumber = convertMonthToNumber(month);
+                    return String.format("%s\n%s\n%s.%d.%s", title, location, day, monthNumber, year);
+                }
+            }
+
+            // Try pattern without location
+            matcher = COMPETITION_TITLE_WITHOUT_LOCATION.matcher(line);
+            if (matcher.find()) {
+                String title = matcher.group(1).trim();
+                String day = matcher.group(2);
+                String month = matcher.group(3);
+                String year = matcher.group(4);
+
+                int monthNumber = convertMonthToNumber(month);
+                return String.format("%s\n%s.%d.%s", title, day, monthNumber, year);
+            }
+        }
+
         return "Unknown Competition";
     }
 
