@@ -1,5 +1,6 @@
 package net.novoj.competition;
 
+import org.apache.poi.openxml4j.util.ZipSecureFile;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
@@ -26,6 +27,7 @@ public class ExcelProcessor {
      * @throws IOException if file cannot be read
      */
     public void loadTemplate() throws IOException {
+        ZipSecureFile.setMinInflateRatio(0.005);
         try (FileInputStream fis = new FileInputStream(templatePath)) {
             workbook = new XSSFWorkbook(fis);
             templateSheet = workbook.getSheetAt(0);
