@@ -183,6 +183,7 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
     public void finish(List<SheetsSynchronizer.Layout> layouts) throws IOException {
         JsonArray sortRequests = new JsonArray();
         JsonArray formulaCopies = new JsonArray();
+        JsonArray formatRequests = new JsonArray();
         String template = layouts.stream().filter(l -> l.title().startsWith(SheetsSynchronizer.DISCIPLINE_PREFIX)
             && !l.create()).map(SheetsSynchronizer.Layout::title).findFirst().orElse(null);
         for (var layout : layouts) {
@@ -212,6 +213,11 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
                 if (end > destinationStart)
                     formulaCopies.add(copyPaste(sourceId, start, 1, 2, id, destinationStart, end, "PASTE_FORMULA"));
             }
+            if (layout.competitionColumn() > 0) {
+                int column = layout.competitionColumn() - 1;
+                formatRequests.add(competitionFormat(id, 1, 2, column, true));
+                formatRequests.add(competitionFormat(id, start, end, column, false));
+            }
         }
         if (!sortRequests.isEmpty()) {
             JsonObject body = new JsonObject();
@@ -224,6 +230,35 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             body.add("requests", formulaCopies);
             request("POST", baseUrl + ":batchUpdate", body);
         }
+        if (!formatRequests.isEmpty()) {
+            JsonObject body = new JsonObject();
+            body.add("requests", formatRequests);
+            request("POST", baseUrl + ":batchUpdate", body);
+        }
+    }
+
+    private static JsonObject competitionFormat(int sheetId, int startRow, int endRow,
+                                                int column, boolean header) {
+        JsonObject format = new JsonObject();
+        format.addProperty("horizontalAlignment", "CENTER");
+        format.addProperty("verticalAlignment", "MIDDLE");
+        if (header) {
+            JsonObject textFormat = new JsonObject();
+            textFormat.addProperty("bold", true);
+            format.add("textFormat", textFormat);
+            format.addProperty("wrapStrategy", "WRAP");
+        }
+        JsonObject cell = new JsonObject();
+        cell.add("userEnteredFormat", format);
+        JsonObject repeat = new JsonObject();
+        repeat.add("range", gridRange(sheetId, startRow, endRow, column, column + 1));
+        repeat.add("cell", cell);
+        repeat.addProperty("fields", header
+            ? "userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment,userEnteredFormat.textFormat.bold,userEnteredFormat.wrapStrategy"
+            : "userEnteredFormat.horizontalAlignment,userEnteredFormat.verticalAlignment");
+        JsonObject request = new JsonObject();
+        request.add("repeatCell", repeat);
+        return request;
     }
 
     private void writeFormulaSeeds(List<SheetsSynchronizer.Layout> layouts, String template) throws IOException {

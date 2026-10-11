@@ -30,7 +30,7 @@ final class SheetsSynchronizer {
     record Cell(String sheet, int row, int column, String value) { }
     record Layout(String title, int firstDataRow, int existingCount, int finalCount,
                   List<Integer> deleteRows, List<String> addNames, int requiredColumns,
-                  boolean create) { }
+                  int competitionColumn, boolean create) { }
     record Report(int writtenResults, int skippedResults, List<String> proposedNewNames,
                   int removedRows, int addedRosterRows, int newSheets) { }
 
@@ -130,7 +130,7 @@ final class SheetsSynchronizer {
             }
             layouts.set(layouts.size() - 1, new Layout(name, layout.firstDataRow(), layout.existingCount(),
                 layout.finalCount(), layout.deleteRows(), layout.addNames(), Math.max(layout.requiredColumns(), column),
-                layout.create()));
+                column, layout.create()));
         }
 
         Report report = new Report(accepted.size(), skipped, List.copyOf(proposed.values()),
@@ -168,7 +168,7 @@ final class SheetsSynchronizer {
         int nextRow = firstDataRow + existingCount - deleteRows.size();
         for (String name : addNames) writes.add(new Cell(title, nextRow++, 1, name));
         return new Layout(title, firstDataRow, existingCount, active.size(), deleteRows,
-            addNames, sheet == null ? 3 : sheet.columnCount(), sheet == null);
+            addNames, sheet == null ? 3 : sheet.columnCount(), 0, sheet == null);
     }
 
     private static Map<String, Integer> rowsAfterReconcile(String title, int firstDataRow,
