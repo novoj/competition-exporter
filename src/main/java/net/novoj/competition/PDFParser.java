@@ -29,6 +29,9 @@ public class PDFParser {
     // Pattern to match competition title without location: "Title - DD. month YYYY"
     private static final Pattern COMPETITION_TITLE_WITHOUT_LOCATION = Pattern.compile("([^-]+)-\\s*(\\d+)\\.\\s*(\\S+)\\s+(\\d{4})\\s*$");
 
+    // Newer PDFs use a numeric date, e.g. "Česká liga mládeže 3. kolo - 18.4.2026 Pardubice".
+    private static final Pattern COMPETITION_TITLE_NUMERIC_DATE = Pattern.compile("^(.+?)\\s+-\\s+(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})(?:\\s+(.+))?$");
+
     // Pattern to match competitor names with birth year like "VESELÝ Jan (2011)"
     private static final Pattern COMPETITOR_NAME_PATTERN = Pattern.compile("^([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]+(?:\\s+[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽa-záčďéěíňóřšťúůýž]+)+)\\s*\\((\\d{4})\\)");
 
@@ -110,9 +113,8 @@ public class PDFParser {
             return "Unknown Competition";
         }
 
-        // Search backwards from "Výsledky" line to find the competition title
-        // The title should be within ~10 lines before the results section
-        for (int i = resultsLineIndex - 1; i >= Math.max(0, resultsLineIndex - 10); i--) {
+        // Search back to the latest page heading; a club section can start deep into a page.
+        for (int i = resultsLineIndex - 1; i >= 0; i--) {
             String line = lines[i].trim();
 
             // Skip empty lines, page numbers, timestamps, and "Swim Meet Manager" lines
@@ -123,6 +125,14 @@ public class PDFParser {
                 line.contains("https://") ||
                 line.startsWith("Závodník")) {
                 continue;
+            }
+
+            Matcher numeric = COMPETITION_TITLE_NUMERIC_DATE.matcher(line);
+            if (numeric.matches()) {
+                String title = numeric.group(1).trim();
+                String date = Integer.parseInt(numeric.group(2)) + "." + Integer.parseInt(numeric.group(3)) + "." + numeric.group(4);
+                String location = numeric.group(5);
+                return location == null ? title + "\n" + date : title + "\n" + location.trim() + "\n" + date;
             }
 
             // Try pattern with location first

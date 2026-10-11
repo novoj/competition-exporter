@@ -1,10 +1,10 @@
 # Synchronizace výsledků do Google Sheets
 
-Program čte výsledky klubu z PDF a zapisuje je přímo do jedné Google tabulky. Aktuální verze předpokládá list `Seznam Závodníků` se jmény v prvním sloupci a samostatné listy disciplín. **Před spuštěním na existující tabulce je nutné ověřit její skutečné rozložení a případně upravit synchronizaci.** Existující XLS není při běhu potřeba.
+Program čte výsledky klubu z PDF a zapisuje je přímo do jedné Google tabulky. List `☑️ Docházka` je zdroj aktuálních jmen (od řádku 4). Listy disciplín `⏲ …` mají jména od řádku 3, vzorec nejlepšího času ve sloupci B a závody od sloupce C. Existující XLS není při běhu potřeba.
 
 ## Jednorázové nastavení
 
-1. Vyberte cílovou Google tabulku. Pokud její struktura neodpovídá výše popsanému rozložení, nejdřív ji společně zkontrolujeme a upravíme synchronizaci.
+1. Vyberte cílovou Google tabulku s výše popsaným rozložením.
 2. V Google Cloud projektu zapněte **Google Sheets API** a vytvořte vyhrazený **service account** s JSON klíčem. Nezapínejte domain-wide delegation.
 3. Nasdílejte **jen cílovou tabulku** e-mailové adrese servisního účtu jako **Editor**. Účet potřebuje přístup k tomuto jednomu souboru; aplikace nepoužívá Drive API. Scope `spreadsheets` se vztahuje na všechny tabulky, ke kterým *tento servisní účet* získá přístup, proto s ním nesdílejte další soubory.
 4. JSON klíč pro společnou kontrolu uložte do `.local-secrets/` (adresář je ignorován Gitem) a nastavte mu práva pouze pro svého uživatele (`chmod 600`). Klíč neposílejte do chatu. ID tabulky je část adresy mezi `/d/` a `/edit`. Pro dlouhodobý provoz uložte klíč mimo repozitář do svého úložiště tajemství.
@@ -19,6 +19,7 @@ mvn package
 Pro jeden PDF soubor:
 
 ```bash
+java -jar target/competition-exporter.jar PDF_URL PARDU SPREADSHEET_ID /bezpecna/cesta/service-account.json --dry-run
 java -jar target/competition-exporter.jar PDF_URL PARDU SPREADSHEET_ID /bezpecna/cesta/service-account.json
 ```
 
@@ -26,10 +27,12 @@ Seznam PDF URL je v `urls.txt`, jeden odkaz na řádek. Prázdné řádky a kome
 
 ## Chování synchronizace
 
-- Nový závodník se doplní do seznamu a na listy disciplín. Jméno z PDF se uloží včetně ročníku narození.
+- Docházka určuje aktivní členy. Každý aktivní člen je na všech listech disciplín, i když se závodů neúčastní. Řádky lidí uvedených v `inactive-competitors.txt` se z aktivních listů odstraní. Před prvním takovým během udělejte zálohu tabulky.
+- Úplně neznámé jméno se vypíše k posouzení a jeho výsledky se zatím přeskočí. Po schválení lze přidání provést přepínačem `--approve-new "Jméno Příjmení"`; program pak jméno založí v Docházce i disciplínách.
+- `--dry-run` pouze vypíše počet plánovaných změn; do tabulky nezapisuje.
 - Jména se porovnávají bez ohledu na pořadí slov a velikost písmen. Přibližné porovnávání se nepoužívá, aby se výsledky nepřiřadily jinému člověku.
-- Pokud už disciplína a záhlaví závodu existují, výsledek se aktualizuje ve stejném sloupci. Opakované spuštění tedy nepřidá duplicitní sloupec.
+- Pokud už disciplína a záhlaví závodu existují, výsledek se aktualizuje ve stejném sloupci. Opakované spuštění tedy nepřidá duplicitní sloupec. Vzorce nejlepších časů a statistik se zachovávají.
 - Pokud PDF nemá rozpoznaný název závodu, identifikátorem sloupce je jeho URL.
-- Program nemaže starší výsledky, které v pozdější verzi PDF chybí. Dva závodníci se stejným jménem a různým ročníkem v jednom PDF vyžadují ruční kontrolu; běh skončí chybou bez zápisu.
+- Program nemaže výsledky aktivních členů, které v pozdější verzi PDF chybí. Výsledky bývalých členů se odstraní společně s jejich řádky. Před jejich odstraněním je potřeba záloha původního souboru. Dva závodníci se stejným jménem a různým ročníkem vyžadují ruční kontrolu.
 
 Bez nasdílené cílové tabulky a platného JSON klíče program nedokáže provést živou synchronizaci.

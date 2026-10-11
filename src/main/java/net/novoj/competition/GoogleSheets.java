@@ -28,6 +28,8 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
     private final String baseUrl;
     private final ServiceAccountCredentials credentials;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
+    private final Map<String, Integer> sheetIds = new LinkedHashMap<>();
+    private final Map<String, List<String>> formulaSeeds = new LinkedHashMap<>();
 
     GoogleSheets(String spreadsheetId, Path credentialsPath) throws IOException {
         if (!spreadsheetId.matches("[A-Za-z0-9_-]+")) {
@@ -47,6 +49,7 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             JsonObject properties = element.getAsJsonObject().getAsJsonObject("properties");
             String title = properties.get("title").getAsString();
             int id = properties.get("sheetId").getAsInt();
+            sheetIds.put(title, id);
             JsonObject grid = properties.getAsJsonObject("gridProperties");
             int rowCount = grid.get("rowCount").getAsInt();
             int columnCount = grid.get("columnCount").getAsInt();
@@ -63,33 +66,87 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             }
             sheets.put(title, new SheetsSynchronizer.Sheet(id, rowCount, columnCount, rows));
         }
+        readFormulaSeeds(sheets);
         return sheets;
     }
 
+    private void readFormulaSeeds(Map<String, SheetsSynchronizer.Sheet> sheets) throws IOException {
+        formulaSeeds.clear();
+        List<String> titles = new ArrayList<>();
+        StringBuilder url = new StringBuilder(baseUrl + "/values:batchGet?valueRenderOption=FORMULA");
+        for (String title : sheets.keySet()) {
+            if (!title.equals(SheetsSynchronizer.ATTENDANCE)
+                && !title.startsWith(SheetsSynchronizer.DISCIPLINE_PREFIX)) continue;
+            titles.add(title);
+            String range = "'" + title.replace("'", "''") + "'!"
+                + (title.equals(SheetsSynchronizer.ATTENDANCE) ? "AB4:AC4" : "B3");
+            url.append("&ranges=").append(encode(range));
+        }
+        JsonArray ranges = request("GET", url.toString(), null).getAsJsonArray("valueRanges");
+        for (int i = 0; i < titles.size(); i++) {
+            JsonObject valueRange = ranges.get(i).getAsJsonObject();
+            if (!valueRange.has("values")) throw new IOException("Missing formula on " + titles.get(i));
+            JsonArray values = valueRange.getAsJsonArray("values").get(0).getAsJsonArray();
+            List<String> formulas = new ArrayList<>();
+            for (JsonElement value : values) formulas.add(value.getAsString());
+            int expected = titles.get(i).equals(SheetsSynchronizer.ATTENDANCE) ? 2 : 1;
+            if (formulas.size() != expected || formulas.stream().anyMatch(f -> !f.startsWith("="))) {
+                throw new IOException("Unexpected formula on " + titles.get(i));
+            }
+            formulaSeeds.put(titles.get(i), formulas);
+        }
+    }
+
     @Override
-    public void prepare(Map<String, SheetsSynchronizer.Dimensions> dimensions,
+    public void prepare(List<SheetsSynchronizer.Layout> layouts,
                         Map<String, SheetsSynchronizer.Sheet> current) throws IOException {
         JsonArray requests = new JsonArray();
-        for (var entry : dimensions.entrySet()) {
-            String title = entry.getKey();
-            var needed = entry.getValue();
+        int nextId = current.values().stream().mapToInt(SheetsSynchronizer.Sheet::id).max().orElse(0) + 1;
+        String template = current.keySet().stream().filter(s -> s.startsWith(SheetsSynchronizer.DISCIPLINE_PREFIX))
+            .findFirst().orElse(null);
+        if (template == null && layouts.stream().anyMatch(SheetsSynchronizer.Layout::create)) {
+            throw new IOException("Cannot create a discipline without an existing discipline template");
+        }
+        for (var layout : layouts) {
+            String title = layout.title();
             var existing = current.get(title);
-            JsonObject grid = new JsonObject();
-            grid.addProperty("rowCount", Math.max(100, needed.rows()));
-            grid.addProperty("columnCount", Math.max(26, needed.columns()));
-            JsonObject properties = new JsonObject();
-            properties.add("gridProperties", grid);
             if (existing == null) {
+                JsonObject grid = new JsonObject();
+                grid.addProperty("rowCount", Math.max(100, layout.finalCount() + layout.firstDataRow()));
+                grid.addProperty("columnCount", Math.max(26, layout.requiredColumns()));
+                JsonObject properties = new JsonObject();
+                properties.add("gridProperties", grid);
                 properties.addProperty("title", title);
+                properties.addProperty("sheetId", nextId);
+                sheetIds.put(title, nextId++);
                 JsonObject add = new JsonObject();
                 add.add("properties", properties);
                 JsonObject request = new JsonObject();
                 request.add("addSheet", add);
                 requests.add(request);
-            } else if (needed.rows() > existing.rowCount() || needed.columns() > existing.columnCount()) {
+            } else {
+                for (int i = layout.deleteRows().size() - 1; i >= 0; i--) {
+                    int zeroBased = layout.deleteRows().get(i) - 1;
+                    JsonObject range = new JsonObject();
+                    range.addProperty("sheetId", existing.id());
+                    range.addProperty("dimension", "ROWS");
+                    range.addProperty("startIndex", zeroBased);
+                    range.addProperty("endIndex", zeroBased + 1);
+                    JsonObject delete = new JsonObject();
+                    delete.add("range", range);
+                    JsonObject request = new JsonObject();
+                    request.add("deleteDimension", delete);
+                    requests.add(request);
+                }
+                int remainingGridRows = existing.rowCount() - layout.deleteRows().size();
+                int neededRows = layout.firstDataRow() - 1 + layout.finalCount();
+                if (neededRows <= remainingGridRows && layout.requiredColumns() <= existing.columnCount()) continue;
+                JsonObject grid = new JsonObject();
+                grid.addProperty("rowCount", Math.max(neededRows, remainingGridRows));
+                grid.addProperty("columnCount", Math.max(layout.requiredColumns(), existing.columnCount()));
+                JsonObject properties = new JsonObject();
+                properties.add("gridProperties", grid);
                 properties.addProperty("sheetId", existing.id());
-                grid.addProperty("rowCount", Math.max(needed.rows(), existing.rowCount()));
-                grid.addProperty("columnCount", Math.max(needed.columns(), existing.columnCount()));
                 JsonObject update = new JsonObject();
                 update.add("properties", properties);
                 update.addProperty("fields", "gridProperties.rowCount,gridProperties.columnCount");
@@ -98,11 +155,122 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
                 requests.add(request);
             }
         }
+        for (var layout : layouts) {
+            if (layout.addNames().isEmpty()) continue;
+            int id = sheetIds.get(layout.title());
+            int start = layout.firstDataRow() - 1 + layout.existingCount() - layout.deleteRows().size();
+            int end = start + layout.addNames().size();
+            String source = layout.create() ? template : layout.title();
+            if (source == null) continue;
+            int sourceId = sheetIds.get(source);
+            int sourceRow = layout.create() ? 2 : layout.firstDataRow() - 1;
+            int copyColumns = layout.create() ? Math.min(layout.requiredColumns(), 26) : layout.requiredColumns();
+            requests.add(copyPaste(sourceId, sourceRow, 0, copyColumns,
+                id, start, end, "PASTE_FORMAT"));
+            if (layout.title().equals(SheetsSynchronizer.ATTENDANCE)) {
+                requests.add(copyPaste(sourceId, sourceRow, 0, layout.requiredColumns(),
+                    id, start, end, "PASTE_DATA_VALIDATION"));
+            }
+        }
         if (!requests.isEmpty()) {
             JsonObject body = new JsonObject();
             body.add("requests", requests);
             request("POST", baseUrl + ":batchUpdate", body);
         }
+    }
+
+    @Override
+    public void finish(List<SheetsSynchronizer.Layout> layouts) throws IOException {
+        JsonArray sortRequests = new JsonArray();
+        JsonArray formulaCopies = new JsonArray();
+        String template = layouts.stream().filter(l -> l.title().startsWith(SheetsSynchronizer.DISCIPLINE_PREFIX)
+            && !l.create()).map(SheetsSynchronizer.Layout::title).findFirst().orElse(null);
+        for (var layout : layouts) {
+            int id = sheetIds.get(layout.title());
+            int start = layout.firstDataRow() - 1;
+            int end = start + layout.finalCount();
+            if (layout.finalCount() < 1) continue;
+            JsonObject range = gridRange(id, start, end, 0, layout.requiredColumns());
+            JsonObject spec = new JsonObject();
+            spec.addProperty("dimensionIndex", 0);
+            spec.addProperty("sortOrder", "ASCENDING");
+            JsonArray specs = new JsonArray();
+            specs.add(spec);
+            JsonObject sort = new JsonObject();
+            sort.add("range", range);
+            sort.add("sortSpecs", specs);
+            JsonObject request = new JsonObject();
+            request.add("sortRange", sort);
+            sortRequests.add(request);
+
+            if (layout.title().equals(SheetsSynchronizer.ATTENDANCE)) {
+                if (end > start + 1)
+                    formulaCopies.add(copyPaste(id, start, 27, 29, id, start + 1, end, "PASTE_FORMULA"));
+            } else {
+                int sourceId = layout.create() && template != null ? sheetIds.get(template) : id;
+                int destinationStart = sourceId == id ? start + 1 : start;
+                if (end > destinationStart)
+                    formulaCopies.add(copyPaste(sourceId, start, 1, 2, id, destinationStart, end, "PASTE_FORMULA"));
+            }
+        }
+        if (!sortRequests.isEmpty()) {
+            JsonObject body = new JsonObject();
+            body.add("requests", sortRequests);
+            request("POST", baseUrl + ":batchUpdate", body);
+        }
+        writeFormulaSeeds(layouts, template);
+        if (!formulaCopies.isEmpty()) {
+            JsonObject body = new JsonObject();
+            body.add("requests", formulaCopies);
+            request("POST", baseUrl + ":batchUpdate", body);
+        }
+    }
+
+    private void writeFormulaSeeds(List<SheetsSynchronizer.Layout> layouts, String template) throws IOException {
+        JsonArray data = new JsonArray();
+        for (var layout : layouts) {
+            if (layout.finalCount() < 1) continue;
+            String source = layout.create() ? template : layout.title();
+            if (source == null) continue;
+            List<String> formulas = formulaSeeds.get(source);
+            if (formulas == null) throw new IOException("Missing formula template for " + source);
+            JsonArray row = new JsonArray();
+            for (String formula : formulas) row.add(formula);
+            JsonArray values = new JsonArray();
+            values.add(row);
+            JsonObject range = new JsonObject();
+            range.addProperty("range", "'" + layout.title().replace("'", "''") + "'!"
+                + (layout.title().equals(SheetsSynchronizer.ATTENDANCE) ? "AB4:AC4" : "B3"));
+            range.add("values", values);
+            data.add(range);
+        }
+        if (data.isEmpty()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("valueInputOption", "USER_ENTERED");
+        body.add("data", data);
+        request("POST", baseUrl + "/values:batchUpdate", body);
+    }
+
+    private static JsonObject copyPaste(int sourceId, int sourceRow, int startColumn, int endColumn,
+                                        int destinationId, int startRow, int endRow, String pasteType) {
+        JsonObject copy = new JsonObject();
+        copy.add("source", gridRange(sourceId, sourceRow, sourceRow + 1, startColumn, endColumn));
+        copy.add("destination", gridRange(destinationId, startRow, endRow, startColumn, endColumn));
+        copy.addProperty("pasteType", pasteType);
+        JsonObject request = new JsonObject();
+        request.add("copyPaste", copy);
+        return request;
+    }
+
+    private static JsonObject gridRange(int sheetId, int startRow, int endRow,
+                                        int startColumn, int endColumn) {
+        JsonObject range = new JsonObject();
+        range.addProperty("sheetId", sheetId);
+        range.addProperty("startRowIndex", startRow);
+        range.addProperty("endRowIndex", endRow);
+        range.addProperty("startColumnIndex", startColumn);
+        range.addProperty("endColumnIndex", endColumn);
+        return range;
     }
 
     @Override
