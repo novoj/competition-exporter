@@ -1,13 +1,13 @@
 # Synchronizace výsledků do Google Sheets
 
-Program čte výsledky klubu z PDF a zapisuje je přímo do jedné Google tabulky. List `Seznam Závodníků` obsahuje jména v prvním sloupci. Každá disciplína má vlastní list; první sloupec obsahuje závodníky a další sloupce jednotlivé závody. Existující XLS není při běhu potřeba.
+Program čte výsledky klubu z PDF a zapisuje je přímo do jedné Google tabulky. Aktuální verze předpokládá list `Seznam Závodníků` se jmény v prvním sloupci a samostatné listy disciplín. **Před spuštěním na existující tabulce je nutné ověřit její skutečné rozložení a případně upravit synchronizaci.** Existující XLS není při běhu potřeba.
 
 ## Jednorázové nastavení
 
-1. Nahrajte původní `Competition_results.xlsx` do Google Sheets, případně vytvořte prázdnou tabulku. U importu zkontrolujte názvy listů a první sloupec `Závodník`.
+1. Vyberte cílovou Google tabulku. Pokud její struktura neodpovídá výše popsanému rozložení, nejdřív ji společně zkontrolujeme a upravíme synchronizaci.
 2. V Google Cloud projektu zapněte **Google Sheets API** a vytvořte vyhrazený **service account** s JSON klíčem. Nezapínejte domain-wide delegation.
 3. Nasdílejte **jen cílovou tabulku** e-mailové adrese servisního účtu jako **Editor**. Účet potřebuje přístup k tomuto jednomu souboru; aplikace nepoužívá Drive API. Scope `spreadsheets` se vztahuje na všechny tabulky, ke kterým *tento servisní účet* získá přístup, proto s ním nesdílejte další soubory.
-4. JSON klíč uložte mimo repozitář. ID tabulky je část adresy mezi `/d/` a `/edit`.
+4. JSON klíč pro společnou kontrolu uložte do `.local-secrets/` (adresář je ignorován Gitem) a nastavte mu práva pouze pro svého uživatele (`chmod 600`). Klíč neposílejte do chatu. ID tabulky je část adresy mezi `/d/` a `/edit`. Pro dlouhodobý provoz uložte klíč mimo repozitář do svého úložiště tajemství.
 
 ## Spuštění
 
