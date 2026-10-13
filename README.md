@@ -11,6 +11,15 @@ Program čte výsledky klubu z PDF a zapisuje je přímo do jedné Google tabulk
 
 ## Spuštění
 
+Pro jeden nový závod v této tabulce stačí zadat URL (volitelně nejprve spustit náhled):
+
+```bash
+./sync-results.sh "PDF_URL" --dry-run
+./sync-results.sh "PDF_URL"
+```
+
+Skript používá klíč z `.local-secrets/google-service-account.json` a při chybějícím JARu program sestaví. Pokud náhled vypíše neznámá jména nebo řádky k odstranění, zkontrolujte je před ostrým během.
+
 ```bash
 mvn package
 ./process-competitions.sh SPREADSHEET_ID /bezpecna/cesta/service-account.json urls.txt PARDU
