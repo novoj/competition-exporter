@@ -156,6 +156,13 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             }
         }
         for (var layout : layouts) {
+            if (layout.create() && template != null) {
+                int id = sheetIds.get(layout.title());
+                int sourceId = sheetIds.get(template);
+                // A newly created discipline needs the workbook's header styles as well as its data-row style.
+                requests.add(copyPaste(sourceId, 0, 0, 26, id, 0, 1, "PASTE_FORMAT"));
+                requests.add(copyPaste(sourceId, 1, 0, 26, id, 1, 2, "PASTE_FORMAT"));
+            }
             if (layout.addNames().isEmpty()) continue;
             int id = sheetIds.get(layout.title());
             int start = layout.firstDataRow() - 1 + layout.existingCount() - layout.deleteRows().size();
