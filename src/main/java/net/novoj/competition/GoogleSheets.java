@@ -30,6 +30,8 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
     private final Map<String, Integer> sheetIds = new LinkedHashMap<>();
     private final Map<String, List<String>> formulaSeeds = new LinkedHashMap<>();
+    /** Zero-based column of the first of the two summary formulas in attendance row 4; they move when trainings are added. */
+    private int attendanceFormulaColumn;
 
     GoogleSheets(String spreadsheetId, Path credentialsPath) throws IOException {
         if (!spreadsheetId.matches("[A-Za-z0-9_-]+")) {
@@ -79,7 +81,7 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
                 && !title.startsWith(SheetsSynchronizer.DISCIPLINE_PREFIX)) continue;
             titles.add(title);
             String range = "'" + title.replace("'", "''") + "'!"
-                + (title.equals(SheetsSynchronizer.ATTENDANCE) ? "AB4:AC4" : "B3");
+                + (title.equals(SheetsSynchronizer.ATTENDANCE) ? "A4:ZZ4" : "B3");
             url.append("&ranges=").append(encode(range));
         }
         JsonArray ranges = request("GET", url.toString(), null).getAsJsonArray("valueRanges");
@@ -87,14 +89,36 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             JsonObject valueRange = ranges.get(i).getAsJsonObject();
             if (!valueRange.has("values")) throw new IOException("Missing formula on " + titles.get(i));
             JsonArray values = valueRange.getAsJsonArray("values").get(0).getAsJsonArray();
-            List<String> formulas = new ArrayList<>();
-            for (JsonElement value : values) formulas.add(value.getAsString());
+            List<String> formulas;
+            if (titles.get(i).equals(SheetsSynchronizer.ATTENDANCE)) {
+                formulas = readAttendanceFormulas(values);
+            } else {
+                formulas = new ArrayList<>();
+                for (JsonElement value : values) formulas.add(value.getAsString());
+            }
             int expected = titles.get(i).equals(SheetsSynchronizer.ATTENDANCE) ? 2 : 1;
             if (formulas.size() != expected || formulas.stream().anyMatch(f -> !f.startsWith("="))) {
                 throw new IOException("Unexpected formula on " + titles.get(i));
             }
             formulaSeeds.put(titles.get(i), formulas);
         }
+    }
+
+    /** Picks the adjacent summary formulas out of attendance row 4 and remembers where they start. */
+    private List<String> readAttendanceFormulas(JsonArray row) throws IOException {
+        List<String> formulas = new ArrayList<>();
+        int first = -1;
+        for (int column = 0; column < row.size(); column++) {
+            String value = row.get(column).getAsString();
+            if (!value.startsWith("=")) continue;
+            if (first < 0) first = column;
+            if (column != first + formulas.size()) {
+                throw new IOException("Unexpected formula on " + SheetsSynchronizer.ATTENDANCE);
+            }
+            formulas.add(value);
+        }
+        attendanceFormulaColumn = first;
+        return formulas;
     }
 
     @Override
@@ -193,6 +217,7 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
         JsonArray formatRequests = new JsonArray();
         String template = layouts.stream().filter(l -> l.title().startsWith(SheetsSynchronizer.DISCIPLINE_PREFIX)
             && !l.create()).map(SheetsSynchronizer.Layout::title).findFirst().orElse(null);
+        JsonArray highlightRanges = readHighlightRanges();
         for (var layout : layouts) {
             int id = sheetIds.get(layout.title());
             int start = layout.firstDataRow() - 1;
@@ -213,7 +238,7 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
 
             if (layout.title().equals(SheetsSynchronizer.ATTENDANCE)) {
                 if (end > start + 1)
-                    formulaCopies.add(copyPaste(id, start, 27, 29, id, start + 1, end, "PASTE_FORMULA"));
+                    formulaCopies.add(copyPaste(id, start, attendanceFormulaColumn, attendanceFormulaColumn + 2, id, start + 1, end, "PASTE_FORMULA"));
             } else {
                 int sourceId = layout.create() && template != null ? sheetIds.get(template) : id;
                 int destinationStart = sourceId == id ? start + 1 : start;
@@ -224,6 +249,11 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
                 int column = layout.competitionColumn() - 1;
                 formatRequests.add(competitionFormat(id, 1, 2, column, true));
                 formatRequests.add(competitionFormat(id, start, end, column, false));
+                // The personal-best highlight is a rule with a fixed range, so a new column may lie outside it.
+                if (column > 2 && !highlightCovers(highlightRanges, id, start, column)) {
+                    formatRequests.add(copyToNextColumn(id, start, end, column - 1,
+                        "PASTE_CONDITIONAL_FORMATTING"));
+                }
             }
         }
         if (!sortRequests.isEmpty()) {
@@ -242,6 +272,35 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             body.add("requests", formatRequests);
             request("POST", baseUrl + ":batchUpdate", body);
         }
+    }
+
+    /** Ranges of all conditional-format rules, as grid ranges carrying their sheetId. */
+    private JsonArray readHighlightRanges() throws IOException {
+        JsonArray all = new JsonArray();
+        JsonObject metadata = request("GET", baseUrl + "?fields=sheets(conditionalFormats(ranges))", null);
+        for (JsonElement sheet : metadata.getAsJsonArray("sheets")) {
+            JsonObject object = sheet.getAsJsonObject();
+            if (!object.has("conditionalFormats")) continue;
+            for (JsonElement rule : object.getAsJsonArray("conditionalFormats")) {
+                for (JsonElement range : rule.getAsJsonObject().getAsJsonArray("ranges")) all.add(range);
+            }
+        }
+        return all;
+    }
+
+    private static boolean highlightCovers(JsonArray ranges, int sheetId, int row, int column) {
+        for (JsonElement element : ranges) {
+            JsonObject range = element.getAsJsonObject();
+            if (range.has("sheetId") ? range.get("sheetId").getAsInt() != sheetId : sheetId != 0) continue;
+            if (row >= bound(range, "startRowIndex", 0) && row < bound(range, "endRowIndex", Integer.MAX_VALUE)
+                && column >= bound(range, "startColumnIndex", 0)
+                && column < bound(range, "endColumnIndex", Integer.MAX_VALUE)) return true;
+        }
+        return false;
+    }
+
+    private static int bound(JsonObject range, String key, int fallback) {
+        return range.has(key) ? range.get(key).getAsInt() : fallback;
     }
 
     private static JsonObject competitionFormat(int sheetId, int startRow, int endRow,
@@ -282,7 +341,8 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
             values.add(row);
             JsonObject range = new JsonObject();
             range.addProperty("range", "'" + layout.title().replace("'", "''") + "'!"
-                + (layout.title().equals(SheetsSynchronizer.ATTENDANCE) ? "AB4:AC4" : "B3"));
+                + (layout.title().equals(SheetsSynchronizer.ATTENDANCE)
+                    ? column(attendanceFormulaColumn + 1) + "4:" + column(attendanceFormulaColumn + 2) + "4" : "B3"));
             range.add("values", values);
             data.add(range);
         }
@@ -298,6 +358,17 @@ final class GoogleSheets implements SheetsSynchronizer.Store, AutoCloseable {
         JsonObject copy = new JsonObject();
         copy.add("source", gridRange(sourceId, sourceRow, sourceRow + 1, startColumn, endColumn));
         copy.add("destination", gridRange(destinationId, startRow, endRow, startColumn, endColumn));
+        copy.addProperty("pasteType", pasteType);
+        JsonObject request = new JsonObject();
+        request.add("copyPaste", copy);
+        return request;
+    }
+
+    /** Copies the data rows of one column into the column right of it. */
+    private static JsonObject copyToNextColumn(int sheetId, int startRow, int endRow, int sourceColumn, String pasteType) {
+        JsonObject copy = new JsonObject();
+        copy.add("source", gridRange(sheetId, startRow, endRow, sourceColumn, sourceColumn + 1));
+        copy.add("destination", gridRange(sheetId, startRow, endRow, sourceColumn + 1, sourceColumn + 2));
         copy.addProperty("pasteType", pasteType);
         JsonObject request = new JsonObject();
         request.add("copyPaste", copy);

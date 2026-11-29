@@ -69,6 +69,11 @@ class SheetsSynchronizerTest {
         }
     }
 
+    @Test void nameMatchingIgnoresWordOrderCaseAndDiacritics() {
+        assertEquals(SheetsSynchronizer.normalized("KOĽÁŘOVÁ Jana (2017)"),
+            SheetsSynchronizer.normalized("Jana Kolářová"));
+    }
+
     @Test void attendanceDefinesAllRostersAndKeepsResultsWithPeople() throws Exception {
         MemoryStore store = new MemoryStore();
         store.put(SheetsSynchronizer.ATTENDANCE, "Veselý Jan", "Horák Pavel", "Beránek Petr");

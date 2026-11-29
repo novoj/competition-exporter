@@ -195,7 +195,9 @@ final class SheetsSynchronizer {
 
     static String normalized(String name) {
         String bare = YEAR.matcher(name).replaceFirst("").trim();
-        String[] words = Normalizer.normalize(bare.toLowerCase(CZECH), Normalizer.Form.NFC).split("\\s+");
+        // Diacritics are dropped on purpose: PDFs and the sheet spell the same name differently (ľ/l, ĺ/ľ).
+        String[] words = Normalizer.normalize(bare.toLowerCase(CZECH), Normalizer.Form.NFD)
+            .replaceAll("\\p{M}+", "").split("\\s+");
         List<String> sorted = new ArrayList<>(List.of(words));
         sorted.sort(Comparator.naturalOrder());
         return String.join(" ", sorted);

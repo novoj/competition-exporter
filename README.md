@@ -39,7 +39,7 @@ Seznam PDF URL je v `urls.txt`, jeden odkaz na řádek. Prázdné řádky a kome
 - Docházka určuje aktivní členy. Každý aktivní člen je na všech listech disciplín, i když se závodů neúčastní. Řádky lidí uvedených v `inactive-competitors.txt` se z aktivních listů odstraní. Před prvním takovým během udělejte zálohu tabulky.
 - Úplně neznámé jméno se vypíše k posouzení a jeho výsledky se zatím přeskočí. Po schválení lze přidání provést přepínačem `--approve-new "Jméno Příjmení"`; program pak jméno založí v Docházce i disciplínách.
 - `--dry-run` pouze vypíše počet plánovaných změn; do tabulky nezapisuje.
-- Jména se porovnávají bez ohledu na pořadí slov a velikost písmen. Přibližné porovnávání se nepoužívá, aby se výsledky nepřiřadily jinému člověku.
+- Jména se porovnávají bez ohledu na pořadí slov, velikost písmen a diakritiku (`Koľářová` = `Kolářová`). Přibližné porovnávání se nepoužívá, aby se výsledky nepřiřadily jinému člověku.
 - Pokud už disciplína a záhlaví závodu existují, výsledek se aktualizuje ve stejném sloupci. Opakované spuštění tedy nepřidá duplicitní sloupec. Vzorce nejlepších časů a statistik se zachovávají.
 - Pokud PDF nemá rozpoznaný název závodu, identifikátorem sloupce je jeho URL.
 - Program nemaže výsledky aktivních členů, které v pozdější verzi PDF chybí. Výsledky bývalých členů se odstraní společně s jejich řádky. Před jejich odstraněním je potřeba záloha původního souboru. Dva závodníci se stejným jménem a různým ročníkem vyžadují ruční kontrolu.
