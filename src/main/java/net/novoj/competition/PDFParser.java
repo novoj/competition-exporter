@@ -29,8 +29,14 @@ public class PDFParser {
     // Pattern to match competition title without location: "Title - DD. month YYYY"
     private static final Pattern COMPETITION_TITLE_WITHOUT_LOCATION = Pattern.compile("([^-]+)-\\s*(\\d+)\\.\\s*(\\S+)\\s+(\\d{4})\\s*$");
 
+    // Newer PDFs use a numeric date, e.g. "Česká liga mládeže 3. kolo - 18.4.2026 Pardubice".
+    private static final Pattern COMPETITION_TITLE_NUMERIC_DATE = Pattern.compile("^(.+?)\\s+-\\s+(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})(?:\\s+(.+))?$");
+
+    // Some PDFs put the title on its own line and the date first on the next one: "24. října 2026 - Rumburk".
+    private static final Pattern COMPETITION_DATE_LINE = Pattern.compile("^(\\d{1,2})\\.\\s*(\\S+)\\s+(\\d{4})\\s+-\\s+(.+)$");
+
     // Pattern to match competitor names with birth year like "VESELÝ Jan (2011)"
-    private static final Pattern COMPETITOR_NAME_PATTERN = Pattern.compile("^([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]+(?:\\s+[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽa-záčďéěíňóřšťúůýž]+)+)\\s*\\((\\d{4})\\)");
+    private static final Pattern COMPETITOR_NAME_PATTERN = Pattern.compile("^(\\p{Lu}+(?:\\s+\\p{L}+)+)\\s*\\((\\d{4})\\)");
 
     // Pattern to match discipline like "2) 50 PP" or "8) 15/10 RP/PP"
     private static final Pattern DISCIPLINE_PATTERN = Pattern.compile("^\\d+\\)\\s+(.+)$");
@@ -110,9 +116,8 @@ public class PDFParser {
             return "Unknown Competition";
         }
 
-        // Search backwards from "Výsledky" line to find the competition title
-        // The title should be within ~10 lines before the results section
-        for (int i = resultsLineIndex - 1; i >= Math.max(0, resultsLineIndex - 10); i--) {
+        // Search back to the latest page heading; a club section can start deep into a page.
+        for (int i = resultsLineIndex - 1; i >= 0; i--) {
             String line = lines[i].trim();
 
             // Skip empty lines, page numbers, timestamps, and "Swim Meet Manager" lines
@@ -123,6 +128,24 @@ public class PDFParser {
                 line.contains("https://") ||
                 line.startsWith("Závodník")) {
                 continue;
+            }
+
+            Matcher dateLine = COMPETITION_DATE_LINE.matcher(line);
+            if (dateLine.matches() && convertMonthToNumber(dateLine.group(2)) > 0) {
+                for (int j = i - 1; j >= 0; j--) {
+                    String title = lines[j].trim();
+                    if (title.isEmpty()) continue;
+                    return String.format("%s\n%s\n%s.%d.%s", title, dateLine.group(4).trim(),
+                        Integer.parseInt(dateLine.group(1)), convertMonthToNumber(dateLine.group(2)), dateLine.group(3));
+                }
+            }
+
+            Matcher numeric = COMPETITION_TITLE_NUMERIC_DATE.matcher(line);
+            if (numeric.matches()) {
+                String title = numeric.group(1).trim();
+                String date = Integer.parseInt(numeric.group(2)) + "." + Integer.parseInt(numeric.group(3)) + "." + numeric.group(4);
+                String location = numeric.group(5);
+                return location == null ? title + "\n" + date : title + "\n" + location.trim() + "\n" + date;
             }
 
             // Try pattern with location first
@@ -220,7 +243,7 @@ public class PDFParser {
      * Format without dash: "4) 400 PP 05:59,51 2/8 06:01,73 114 5. 99,39%"
      *   => discipline_name registered_time lane result_time points place percentage
      */
-    private List<CompetitorResult> parseClubSection(String clubSection) {
+    List<CompetitorResult> parseClubSection(String clubSection) {
         List<CompetitorResult> results = new ArrayList<>();
         String[] lines = clubSection.split("\\r?\\n");
 
@@ -295,11 +318,9 @@ public class PDFParser {
                 } else {
                     // Format: "registered_time lane result_time points place percentage"
                     // or: "time1 lane time2 points place ..."
-                    // Second time is the result time (if exists), otherwise first
+                    // Only the second time is a result; a lone registered time is followed by a status (CHS, DNF...)
                     if (times.size() >= 2) {
                         resultTime = times.get(1);
-                    } else if (times.size() == 1) {
-                        resultTime = times.get(0);
                     }
                 }
 
