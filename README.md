@@ -9,6 +9,10 @@ Program čte výsledky klubu z PDF a zapisuje je přímo do jedné Google tabulk
 3. Nasdílejte **jen cílovou tabulku** e-mailové adrese servisního účtu jako **Editor**. Účet potřebuje přístup k tomuto jednomu souboru; aplikace nepoužívá Drive API. Scope `spreadsheets` se vztahuje na všechny tabulky, ke kterým *tento servisní účet* získá přístup, proto s ním nesdílejte další soubory.
 4. JSON klíč pro společnou kontrolu uložte do `.local-secrets/` (adresář je ignorován Gitem) a nastavte mu práva pouze pro svého uživatele (`chmod 600`). Klíč neposílejte do chatu. ID tabulky je část adresy mezi `/d/` a `/edit`. Pro dlouhodobý provoz uložte klíč mimo repozitář do svého úložiště tajemství.
 
+## Seznam neaktivních závodníků
+
+Soubor `inactive-competitors.txt` v kořeni projektu obsahuje jména dětí, proto není v Gitu. Na novém počítači ho vytvořte ručně (jedno jméno na řádek, komentáře začínají `#`). Bez něj synchronizace skončí chybou; prázdný soubor by vrátil neaktivní členy z Docházky zpět mezi aktivní.
+
 ## Spuštění
 
 Pro jeden nový závod v této tabulce stačí zadat URL (volitelně nejprve spustit náhled):

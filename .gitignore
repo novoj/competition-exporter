@@ -38,3 +38,14 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### Personal data and local files ###
+inactive-competitors.txt
+data/
+*.xlsx
+*.pdf
+.remember/
+.idea/
+*.log
+dependency-reduced-pom.xml
+.claude/settings.local.json
