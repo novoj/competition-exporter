@@ -35,6 +35,9 @@ public class PDFParser {
     // Some PDFs put the title on its own line and the date first on the next one: "24. října 2026 - Rumburk".
     private static final Pattern COMPETITION_DATE_LINE = Pattern.compile("^(\\d{1,2})\\.\\s*(\\S+)\\s+(\\d{4})\\s+-\\s+(.+)$");
 
+    // A two-day competition, title on its own line: "12. a 13. prosince 2026 Most". The last day identifies it.
+    private static final Pattern COMPETITION_TWO_DAY_LINE = Pattern.compile("^\\d{1,2}\\.\\s*a\\s+(\\d{1,2})\\.\\s*(\\S+)\\s+(\\d{4})\\s+(.+)$");
+
     // Pattern to match competitor names with birth year like "VESELÝ Jan (2011)"
     private static final Pattern COMPETITOR_NAME_PATTERN = Pattern.compile("^(\\p{Lu}+(?:\\s+\\p{L}+)+)\\s*\\((\\d{4})\\)");
 
@@ -100,7 +103,7 @@ public class PDFParser {
      *
      * Strategy: Find the title line that appears before "Výsledky - CLUBNAME" section.
      */
-    private String extractCompetitionTitle(String text) {
+    String extractCompetitionTitle(String text) {
         String[] lines = text.split("\\r?\\n");
 
         // Find the "Výsledky - CLUBNAME" line first
@@ -131,6 +134,7 @@ public class PDFParser {
             }
 
             Matcher dateLine = COMPETITION_DATE_LINE.matcher(line);
+            if (!dateLine.matches()) dateLine = COMPETITION_TWO_DAY_LINE.matcher(line);
             if (dateLine.matches() && convertMonthToNumber(dateLine.group(2)) > 0) {
                 for (int j = i - 1; j >= 0; j--) {
                     String title = lines[j].trim();
